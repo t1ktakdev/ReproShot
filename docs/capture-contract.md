@@ -68,3 +68,15 @@ Runtime points indicate additional toolchain context, not that the exact require
 ## Issue generation
 
 `reproshot issue` searches only `.reproshot` in the current directory. It picks the newest timestamped directory with a completion checksum file and ignores `.pending-*` directories. A malformed latest completed manifest raises an error rather than silently selecting another capture. Explicit capture paths are accepted, including absolute paths. Symlinked capture directories and linked/oversized files are rejected. Issue generation re-runs sanitization before printing. It performs no posting or network requests.
+
+Use `reproshot issue --verify [capture-directory]` to check the SHA-256 digest of
+each issue input (`manifest.json`, `stdout.log`, `stderr.log`) against its unique
+entry in `SHA256SUMS`. The checked bytes are the ones used to build the issue.
+A missing, duplicate or mismatched input digest stops the CLI with status 2,
+without printing a partial report or falling back to an older capture. This
+detects accidental edits. It is **not** an authenticity check: the checksum file
+is local and unsigned, and unrelated assets or helpers are not verified.
+
+The committed example uses checksums of the repository copies, not those of the
+original capture before checkout line-ending conversion. Git preserves these
+example bytes across platforms. No runtime log digests are rewritten.

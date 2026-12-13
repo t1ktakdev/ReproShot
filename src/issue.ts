@@ -1,13 +1,25 @@
+import { createHash } from 'node:crypto';
 import { readdir, lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { issueBody } from './report.js';
 import { Sanitizer } from './sanitize.js';
 import { LOG_LIMIT, type Manifest } from './types.js';
-async function boundedFile(file: string, limit: number): Promise<string> {
+export class IssueIntegrityError extends Error {}
+async function boundedFile(file: string, limit: number, checksums?: string): Promise<string> {
   const stat = await lstat(file);
   if (!stat.isFile() || stat.size > limit)
     throw new Error('Capture contains an invalid, linked or oversized file.');
-  return readFile(file, 'utf8');
+  const bytes = await readFile(file);
+  if (bytes.length > limit) throw new Error('Oversized capture file.');
+  if (checksums !== undefined) {
+    // Resolve only the three known inputs, never paths supplied by a checksum file.
+    const suffix = '  ' + path.basename(file);
+    const matches = checksums.split(/\r?\n/).filter((line) => line.endsWith(suffix));
+    const expected = createHash('sha256').update(bytes).digest('hex') + suffix;
+    if (matches.length !== 1 || matches[0] !== expected)
+      throw new IssueIntegrityError('Invalid checksum for issue input.');
+  }
+  return bytes.toString('utf8');
 }
 function isManifest(m: unknown): m is Manifest {
   if (!m || typeof m !== 'object') return false;
@@ -34,7 +46,11 @@ function isManifest(m: unknown): m is Manifest {
     !!v.reproduction
   );
 }
-export async function readIssue(directory?: string, cwd = process.cwd()): Promise<string> {
+export async function readIssue(
+  directory?: string,
+  cwd = process.cwd(),
+  verify = false,
+): Promise<string> {
   let selected = directory ? path.resolve(cwd, directory) : null;
   if (!selected) {
     const root = path.join(cwd, '.reproshot');
@@ -61,15 +77,16 @@ export async function readIssue(directory?: string, cwd = process.cwd()): Promis
   }
   if (!(await lstat(selected)).isDirectory())
     throw new Error('Capture directory must not be a symlink.');
-  await boundedFile(path.join(selected, 'SHA256SUMS'), 8192);
+  const sums = await boundedFile(path.join(selected, 'SHA256SUMS'), 8192);
+  const checksums = verify ? sums : undefined;
   const parsed: unknown = JSON.parse(
-    await boundedFile(path.join(selected, 'manifest.json'), 256 * 1024),
+    await boundedFile(path.join(selected, 'manifest.json'), 256 * 1024, checksums),
   );
   if (!isManifest(parsed))
     throw new Error('Unsupported or invalid manifest; expected schemaVersion 1.');
   const [stdout, stderr] = await Promise.all(
     ['stdout.log', 'stderr.log'].map((name) =>
-      boundedFile(path.join(selected!, name), LOG_LIMIT + 128),
+      boundedFile(path.join(selected!, name), LOG_LIMIT + 128, checksums),
     ),
   );
   const body = issueBody(parsed, stdout!, stderr!);
