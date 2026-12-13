@@ -8,14 +8,15 @@ export function escapeHtml(value: string): string {
   );
 }
 export function preview(text: string): string {
-  const bytes = Buffer.from(text);
-  if (bytes.length <= PREVIEW_LIMIT) return text;
-  let end = PREVIEW_LIMIT;
-  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end--;
-  return bytes.subarray(0, end).toString('utf8') + '\n[Preview truncated; see log file]\n';
+  if (Buffer.byteLength(text) <= PREVIEW_LIMIT) return text;
+  // Buffer.write leaves a trailing partial code point out of the preview.
+  const bytes = Buffer.alloc(PREVIEW_LIMIT);
+  const end = bytes.write(text, 'utf8');
+  return bytes.toString('utf8', 0, end) + '\n[Preview truncated; see log file]\n';
 }
 export function fence(text: string, language = ''): string {
-  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((x) => x[0].length));
+  let longest = 2;
+  for (const match of text.matchAll(/`+/g)) longest = Math.max(longest, match[0].length);
   const edge = '`'.repeat(longest + 1);
   return `${edge}${language}\n${text}\n${edge}`;
 }
@@ -93,9 +94,13 @@ export function markdown(m: Manifest, stdout: string, stderr: string): string {
   )}\n\n## Reproduce\n\n${markdownInline(requirements(m))}\n\nRun from the project directory after reviewing the helper:\n\n${fence('sh /path/to/capture/reproduce.sh\n# Windows PowerShell:\n& C:\\path\\to\\capture\\reproduce.ps1', 'text')}\n\n${m.reproduction.requiresEditing ? '**The command contains sanitized or shortened values. Helpers stop until you edit them.**\n\n' : ''}## stderr\n\n${fence(preview(stderr) || '(empty)', 'text')}\n\n## stdout\n\n${fence(preview(stdout) || '(empty)', 'text')}\n\n## Capture notes\n\n${[m.redaction.notice, ...m.warnings, ...m.git.notes].map((x) => `- ${markdownInline(x)}`).join('\n')}\n\n## Bundle\n\n${m.files.map((x) => `- [${x}](${x})`).join('\n')}\n\nRepro Score measures evidence completeness, not whether the bug will reproduce. Review all files before sharing.\n`;
 }
 export function issueBody(m: Manifest, stdout: string, stderr: string): string {
-  return markdown(m, stdout, stderr).replace(
-    /## Bundle[\s\S]*$/,
-    '## Expected behavior\n\n<!-- Describe what should have happened. -->\n\n## Additional context\n\n<!-- Add project-specific setup and attach reviewed bundle files. -->\n\nReproShot redacted detected secrets. Review this report before posting.\n',
+  const body = markdown(m, stdout, stderr);
+  // A captured log may itself contain a Markdown heading. Only remove the final section.
+  const boundary = body.lastIndexOf('\n## Bundle\n\n');
+  if (boundary < 0) throw new Error('Missing generated bundle section');
+  return (
+    body.slice(0, boundary + 1) +
+    '## Expected behavior\n\n<!-- Describe what should have happened. -->\n\n## Additional context\n\n<!-- Add project-specific setup and attach reviewed bundle files. -->\n\nReproShot redacted detected secrets. Review this report before posting.\n'
   );
 }
 

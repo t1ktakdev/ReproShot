@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 import { capture, CaptureWriteError } from './capture.js';
-import { readIssue } from './issue.js';
+import { IssueIntegrityError, readIssue } from './issue.js';
 import { VERSION } from './types.js';
 import { Sanitizer } from './sanitize.js';
 const help = `ReproShot — Turn any failing command into a reproducible bug report.
 
 Usage:
   reproshot [--json] -- <command> [...args]
-  reproshot issue [capture-directory]
+  reproshot issue [--verify] [capture-directory]
   reproshot --help
   reproshot --version
 
@@ -33,16 +33,20 @@ async function main(): Promise<void> {
     return;
   }
   if (args[0] === 'issue') {
-    if (args.length > 2) {
-      console.error('Usage: reproshot issue [capture-directory]');
+    const verify = args[1] === '--verify';
+    const rest = args.slice(verify ? 2 : 1);
+    if (rest.length > 1 || rest[0] === '--verify') {
+      console.error('Usage: reproshot issue [--verify] [capture-directory]');
       process.exitCode = 2;
       return;
     }
     try {
-      process.stdout.write(await readIssue(args[1]));
-    } catch {
+      process.stdout.write(await readIssue(rest[0], process.cwd(), verify));
+    } catch (error) {
       console.error(
-        'ReproShot: cannot read capture. Check the directory, manifest version and bundle files.',
+        error instanceof IssueIntegrityError
+          ? 'ReproShot: checksum mismatch, duplicate or missing issue input. No issue was printed.'
+          : 'ReproShot: cannot read capture. Check the directory, manifest version and bundle files.',
       );
       process.exitCode = 2;
     }

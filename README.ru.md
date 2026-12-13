@@ -53,6 +53,7 @@ Repro Score показывает, насколько полно собраны �
 Чтобы получить текст для GitHub issue:
 
 ```bash
+npx reproshot issue --verify                # сначала проверить манифест и оба журнала
 npx reproshot issue                         # последний отчёт в этом проекте
 npx reproshot issue .reproshot/<capture-id> # конкретный отчёт
 ```

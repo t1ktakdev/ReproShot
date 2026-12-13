@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2 (unreleased)
+
+- Read each issue input into a fixed-size buffer and reject length changes during export.
+- Preserve headings embedded in captured logs when preparing an issue.
+- Bound preview buffers and avoid expanding every Markdown fence into arguments.
+- Add opt-in SHA-256 checks for the three inputs used by `issue --verify`.
+
 ## 0.1.1 — 2026-09-17
 
 - Simplify generated HTML and SVG reports so the most useful reproduction evidence is easier to scan.

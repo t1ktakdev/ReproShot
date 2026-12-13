@@ -189,3 +189,19 @@ test('helpers block altered commands and never install dependencies', () => {
   assert.match(s.ps1, /exit 2/);
   assert.doesNotMatch(s.sh + s.ps1, /npm install|pip install|git apply/);
 });
+
+test('issue export keeps headings inside captured logs and excludes the real bundle', () => {
+  const marker = 'build note:\n## Bundle\n\nsummary inside a log';
+  const text = issueBody(fixture(), 'final line', marker);
+  assert.ok(text.includes(marker));
+  assert.ok(text.includes('final line'));
+  assert.ok(text.includes('## Expected behavior'));
+  assert.doesNotMatch(text, /\]\(stdout.log\)/);
+});
+
+test('preview preserves multibyte characters that fit the byte budget exactly', () => {
+  const full = 'Я'.repeat(8192);
+  assert.equal(preview(full), full);
+  assert.equal(preview(full + '🎲').split('\n')[0], full);
+  assert.equal(preview(full.slice(1) + '🎲').split('\n')[0], full.slice(1));
+});

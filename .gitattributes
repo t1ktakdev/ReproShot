@@ -2,3 +2,5 @@
 *.sh text eol=lf
 *.svg text eol=lf
 *.patch -text
+# Checksums in the committed example refer to these exact bytes on every OS.
+examples/generated/* -text

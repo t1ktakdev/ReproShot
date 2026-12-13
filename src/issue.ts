@@ -1,13 +1,48 @@
-import { readdir, lstat, readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { readdir, lstat, open } from 'node:fs/promises';
 import path from 'node:path';
 import { issueBody } from './report.js';
 import { Sanitizer } from './sanitize.js';
 import { LOG_LIMIT, type Manifest } from './types.js';
-async function boundedFile(file: string, limit: number): Promise<string> {
-  const stat = await lstat(file);
-  if (!stat.isFile() || stat.size > limit)
+export class IssueIntegrityError extends Error {}
+async function boundedFile(file: string, limit: number, checksums?: string): Promise<string> {
+  const initial = await lstat(file, { bigint: true });
+  if (!initial.isFile() || initial.size > BigInt(limit))
     throw new Error('Capture contains an invalid, linked or oversized file.');
-  return readFile(file, 'utf8');
+  const input = await open(file, 'r');
+  let bytes: Buffer;
+  try {
+    const current = await input.stat({ bigint: true });
+    if (
+      !current.isFile() ||
+      current.dev !== initial.dev ||
+      current.ino !== initial.ino ||
+      current.size !== initial.size
+    )
+      throw new Error('Capture file changed while opening.');
+    // Read only the reported length plus one EOF probe, even if the file grows.
+    const size = Number(current.size);
+    const buffer = Buffer.alloc(size + 1);
+    let used = 0;
+    while (used <= size) {
+      const { bytesRead } = await input.read(buffer, used, buffer.length - used, used);
+      if (bytesRead === 0) break;
+      used += bytesRead;
+    }
+    if (used !== size) throw new Error('Capture file changed while reading.');
+    bytes = buffer.subarray(0, used);
+  } finally {
+    await input.close();
+  }
+  if (checksums !== undefined) {
+    // Resolve only the three known inputs, never paths supplied by a checksum file.
+    const suffix = '  ' + path.basename(file);
+    const matches = checksums.split(/\r?\n/).filter((line) => line.endsWith(suffix));
+    const expected = createHash('sha256').update(bytes).digest('hex') + suffix;
+    if (matches.length !== 1 || matches[0] !== expected)
+      throw new IssueIntegrityError('Invalid checksum for issue input.');
+  }
+  return bytes.toString('utf8');
 }
 function isManifest(m: unknown): m is Manifest {
   if (!m || typeof m !== 'object') return false;
@@ -34,7 +69,11 @@ function isManifest(m: unknown): m is Manifest {
     !!v.reproduction
   );
 }
-export async function readIssue(directory?: string, cwd = process.cwd()): Promise<string> {
+export async function readIssue(
+  directory?: string,
+  cwd = process.cwd(),
+  verify = false,
+): Promise<string> {
   let selected = directory ? path.resolve(cwd, directory) : null;
   if (!selected) {
     const root = path.join(cwd, '.reproshot');
@@ -61,15 +100,16 @@ export async function readIssue(directory?: string, cwd = process.cwd()): Promis
   }
   if (!(await lstat(selected)).isDirectory())
     throw new Error('Capture directory must not be a symlink.');
-  await boundedFile(path.join(selected, 'SHA256SUMS'), 8192);
+  const sums = await boundedFile(path.join(selected, 'SHA256SUMS'), 8192);
+  const checksums = verify ? sums : undefined;
   const parsed: unknown = JSON.parse(
-    await boundedFile(path.join(selected, 'manifest.json'), 256 * 1024),
+    await boundedFile(path.join(selected, 'manifest.json'), 256 * 1024, checksums),
   );
   if (!isManifest(parsed))
     throw new Error('Unsupported or invalid manifest; expected schemaVersion 1.');
   const [stdout, stderr] = await Promise.all(
     ['stdout.log', 'stderr.log'].map((name) =>
-      boundedFile(path.join(selected!, name), LOG_LIMIT + 128),
+      boundedFile(path.join(selected!, name), LOG_LIMIT + 128, checksums),
     ),
   );
   const body = issueBody(parsed, stdout!, stderr!);

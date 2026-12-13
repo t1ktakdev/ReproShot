@@ -53,6 +53,7 @@ The Repro Score describes how much useful evidence was captured. It is not a pro
 To turn a capture into a GitHub issue body:
 
 ```bash
+npx reproshot issue --verify                # check manifest and both logs first
 npx reproshot issue                         # latest capture in this project
 npx reproshot issue .reproshot/<capture-id> # a specific capture
 ```
