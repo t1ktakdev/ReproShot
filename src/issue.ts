@@ -1,16 +1,39 @@
 import { createHash } from 'node:crypto';
-import { readdir, lstat, readFile } from 'node:fs/promises';
+import { readdir, lstat, open } from 'node:fs/promises';
 import path from 'node:path';
 import { issueBody } from './report.js';
 import { Sanitizer } from './sanitize.js';
 import { LOG_LIMIT, type Manifest } from './types.js';
 export class IssueIntegrityError extends Error {}
 async function boundedFile(file: string, limit: number, checksums?: string): Promise<string> {
-  const stat = await lstat(file);
-  if (!stat.isFile() || stat.size > limit)
+  const initial = await lstat(file, { bigint: true });
+  if (!initial.isFile() || initial.size > BigInt(limit))
     throw new Error('Capture contains an invalid, linked or oversized file.');
-  const bytes = await readFile(file);
-  if (bytes.length > limit) throw new Error('Oversized capture file.');
+  const input = await open(file, 'r');
+  let bytes: Buffer;
+  try {
+    const current = await input.stat({ bigint: true });
+    if (
+      !current.isFile() ||
+      current.dev !== initial.dev ||
+      current.ino !== initial.ino ||
+      current.size !== initial.size
+    )
+      throw new Error('Capture file changed while opening.');
+    // Read only the reported length plus one EOF probe, even if the file grows.
+    const size = Number(current.size);
+    const buffer = Buffer.alloc(size + 1);
+    let used = 0;
+    while (used <= size) {
+      const { bytesRead } = await input.read(buffer, used, buffer.length - used, used);
+      if (bytesRead === 0) break;
+      used += bytesRead;
+    }
+    if (used !== size) throw new Error('Capture file changed while reading.');
+    bytes = buffer.subarray(0, used);
+  } finally {
+    await input.close();
+  }
   if (checksums !== undefined) {
     // Resolve only the three known inputs, never paths supplied by a checksum file.
     const suffix = '  ' + path.basename(file);

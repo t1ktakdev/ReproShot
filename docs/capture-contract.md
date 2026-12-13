@@ -69,6 +69,8 @@ Runtime points indicate additional toolchain context, not that the exact require
 
 `reproshot issue` searches only `.reproshot` in the current directory. It picks the newest timestamped directory with a completion checksum file and ignores `.pending-*` directories. A malformed latest completed manifest raises an error rather than silently selecting another capture. Explicit capture paths are accepted, including absolute paths. Symlinked capture directories and linked/oversized files are rejected. Issue generation re-runs sanitization before printing. It performs no posting or network requests.
 
+When reading completed bundles, the byte limits are 8 KiB for `SHA256SUMS`, 256 KiB for the manifest and 1 MiB plus 128 bytes for each log. Both modes read each open file into a bounded buffer with one extra byte to check for EOF. Use a trusted local directory and leave it unchanged during export. These checks do not make a snapshot of the directory or bound the entire process's memory usage.
+
 Use `reproshot issue --verify [capture-directory]` to check the SHA-256 digest of
 each issue input (`manifest.json`, `stdout.log`, `stderr.log`) against its unique
 entry in `SHA256SUMS`. The checked bytes are the ones used to build the issue.
